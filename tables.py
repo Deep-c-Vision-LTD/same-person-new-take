@@ -4,7 +4,8 @@
 usage: python3 tables.py <results/final> <summary.json> [kdef|cremad|gray ...]
        the output of extra.py and center.py is read from <results/final>_extra and _center,
        that of repeat.py, split_check.py, budget.py, sentence_check.py and unsorted.py from the
-       folders repeat, split, budget, sentence and unsorted beside <results/final>; gray is KDEF on gray face
+       folders repeat, split, budget, sentence and unsorted beside <results/final>, that of settings_check.py,
+       parts_check.py and mix_check.py from settings, parts and mix; gray is KDEF on gray face
        crops, read from <results/final>_gray and <results/final>_gray_center. The joined
        features of the four encoders (joined.py) are read from <results/final>_all and
        <results/final>_all_center, whole-network fine-tuning (finetune.py) from finetune
@@ -24,6 +25,7 @@ import os
 import sys
 
 import numpy as np
+from scipy.stats import rankdata
 
 src, out = sys.argv[1], sys.argv[2]
 SETS = sys.argv[3:] or ['kdef', 'cremad', 'gray']
@@ -145,7 +147,7 @@ def sentence(g, B):
     r = {}
     for m in ('head', 'center', 'center_head', 'center_comp'):
         v = {k: g[f'{m}|{k}'] for k in ('same', 'low', 'high', 'sentence', 'other')}
-        r[m] = dict(**{k: B.ci(x) for k, x in v.items()}, take=B.ci(v['same'] - v['sentence']), new_sentence=B.ci(v['same'] - v['other']),
+        r[m] = dict(**{k: B.ci(x) for k, x in v.items()}, take=B.ci(v['same'] - v['sentence']), new_sentence=B.ci(v['same'] - v['other']), other_share=B.share(v['other'], v['same']),
                     take_low=B.ci(v['same'] - v['low']), take_high=B.ci(v['same'] - v['high']), low_minus_other=B.ci(v['low'] - v['other']))
     return r
 
@@ -162,6 +164,13 @@ def unsorted(g, B):
     """centering on clips drawn at random, against centering on one example of every expression,
     fine-tuning and the proposed method (all with separate takes)"""
     return {k.split('|')[1]: dict(gain=B.ci(g[k]), **{'minus_' + m: B.ci(g[k] - g[f'{m}|separate']) for m in ('centre', 'head', 'center_comp')}) for k in g if k.startswith('unsorted|')}
+
+
+def mix(g, B):
+    """centering on six neutral clips for everybody, and on six random clips when those of the new
+    person are neutral with probability 17 (as in training), 50, 70 or 90%"""
+    return {k.split('|')[1]: dict(gain=B.ci(g[k]), minus_head=B.ci(g[k] - g['head|separate']), minus_random_6=B.ci(g[k] - g['unsorted|random_6']),
+                                  minus_pool_17=B.ci(g[k] - g['mix|pool_17'])) for k in g if k.startswith('mix|')}
 
 
 def beside(folder, ds, e, seeds):
@@ -186,9 +195,72 @@ def repeats(T, B):
     return r
 
 
+def explains(T, g, B):
+    """person by person: does the loss of a method (gain with the same minus gain with a new take) follow what
+    the person's residual ('own') and mean lose from one take to another? Partial rank correlations over
+    people, each part given the other. What a part loses is an amount of covariance; the keys with
+    '_share' take the share that every person loses instead. T: sums of repeat.py for every backbone; g: mean gains"""
+    lost = {k: np.mean([(t[f'{k}_same'] - t[f'{k}_sep']) / t[f'{k}_same'].sum() for t in T], 0) for k in ('own', 'mean')}
+    kept = {k: [np.mean([t[f'{k}_{c}'] / t[f'{k}_same'].sum() for t in T], 0) for c in ('sep', 'same')] for k in lost}
+    assert min(v[1].min() for v in kept.values()) > 0
+    w = np.vstack([np.arange(len(lost['own'])), B.i])                  # first row: everybody once
+
+    def ranks(v):
+        r = rankdata(v[w], axis=1)
+        r -= r.mean(1, keepdims=True)
+        return r / np.sqrt((r ** 2).sum(1, keepdims=True))
+    dot = lambda a, b: (a * b).sum(1)
+    r = {}
+    for end, L in (('', lost), ('_share', {k: 1 - v[0] / v[1] for k, v in kept.items()})):
+        own, mean = ranks(L['own']), ranks(L['mean'])
+        for m in ('head', 'centre'):
+            loss, z = ranks(g[f'{m}|same'] - g[f'{m}|separate']), dot(own, mean)
+            for k, a, b in (('residual', own, mean), ('mean', mean, own)):
+                x, y = dot(loss, a), dot(loss, b)
+                v = (x - y * z) / np.sqrt((1 - y ** 2) * (1 - z ** 2))
+                r.setdefault(m, {})[k + end] = [float(v[0]), *map(float, np.percentile(v[1:], [2.5, 97.5]))]
+    return r
+
+
+def settings(p, lam_ours, B):
+    """our method with other numbers of directions and other shrinkage, new take; 'chosen' takes both
+    from the training people. p: {'directions|shrinkage|condition': gains}, lam_ours: the gains of the letter's setting"""
+    r = {k[:-9]: dict(gain=B.ci(v), minus_letter=B.ci(v - lam_ours)) for k, v in p.items() if k.endswith('|separate')}
+    other = [v['gain'][0] for k, v in r.items() if k != 'chosen']
+    return dict(range=[min(other), max(other)], **r)
+
+
+def parts(ds, g, B):
+    """retention by tested sentence, mean of backbones and divisions, with an interval over people and
+    sentences; and fine-tuning with a new take when its penalty was tuned for the same take"""
+    J = [[json.load(open(f)) for f in sorted(glob.glob(os.path.join(os.path.dirname(src.rstrip('/')), 'parts', f'{ds}_{e}_s*.json')))] for e in ENC]
+    if not all(J):
+        return None
+    A = lambda by, k: np.array([[np.array(j[by][k], float) for j in x] for x in J]).mean((0, 1))
+    q, r = A('by_series', 'population'), {}
+    rng = np.random.default_rng(12345)
+    P, T = ([np.bincount(rng.integers(0, n, n), minlength=n) for _ in range(10000)] for n in q.shape)
+    for m, mine in (('head', 'head'), ('center', 'centre'), ('center_comp', 'center_comp')):
+        s, t = (A('by_series', f'{m}|{c}') - q for c in ('same', 'separate'))
+        both = [np.einsum('bp,pt,bt->b', np.array(P, float), np.nan_to_num(x), np.array(T, float)) for x in (t, s)]
+        kept = 100 * np.nanmean(t, 0) / np.nanmean(s, 0)
+        r[m] = dict(by_sentence=[float(x) for x in kept], range=[float(kept.min()), float(kept.max())],
+                    people_and_sentences=[float(100 * np.nansum(t) / np.nansum(s)), *map(float, np.percentile(100 * both[0] / both[1], [2.5, 97.5]))])
+        for c in ('same', 'separate'):                    # nothing new was tuned, so the main results must come back
+            assert abs((A('per_person', f'{m}|{c}') - A('per_person', 'population')).mean() - g[f'{mine}|{c}'].mean()) < 0.05, (ds, m, c)
+    names = J[0][0]['expressions']                       # what our method adds to centering: neutral images, the emotions, every expression
+    n = names.index('NEU' if ds == 'cremad' else 'NE')
+    for c in ('same', 'separate'):
+        d = A('by_expression', f'center_comp|{c}') - A('by_expression', f'center|{c}')
+        r.setdefault('ours_over_centre', {})[c] = dict(neutral=B.ci(d[:, n]), emotions=B.ci(np.delete(d, n, 1).mean(1)), **{x: B.ci(d[:, k]) for k, x in enumerate(names)})
+    w = A('per_person', 'head|separate_tuned_same') - A('per_person', 'population')
+    r['head']['tuned_same'] = dict(gain=B.ci(w), share=B.share(w, g['head|same']), cost=B.ci(w - g['head|separate']))
+    return r
+
+
 OUT = {}
 for ds in SETS:
-    D, G, SENT = {}, [], []
+    D, G, SENT, SET, REP = {}, [], [], [], []
     for e in ENC:
         M, meta = load(ds, e)
         if M is None:
@@ -201,6 +273,7 @@ for ds in SETS:
         T = beside('repeat', ds, e, seeds)
         if T is not None:
             D[e]['repeat'] = repeats(T, B)
+            REP.append(T)
         S = beside('split', ds, e, seeds) if ds == 'cremad' else None
         if S is not None:
             assert np.allclose(S['population'], p, atol=1e-3)
@@ -220,6 +293,14 @@ for ds in SETS:
         if S is not None:
             g.update({f'unsorted|{k}': v - p for k, v in S.items()})
             D[e]['unsorted'] = unsorted(g, B)
+        X = beside('mix', ds, e, seeds) if ds == 'cremad' and S is not None else None
+        if X is not None:
+            g.update({f'mix|{k}': v - p for k, v in X.items()})
+            D[e]['mix'] = mix(g, B)
+        S = beside('settings', ds, e, seeds) if ds == 'kdef' else None
+        if S is not None:
+            assert np.allclose(S['30|0.1|separate'], M['center_comp|separate'], atol=1e-3)
+            SET.append({k: v - p for k, v in S.items()})
         assert D['meta'] == meta, (ds, e, meta)
         G.append(g)
     if D:
@@ -239,6 +320,21 @@ for ds in SETS:
             D['mean']['split'] = splits({k: np.mean([x[k] for x in G], 0) for k in G[0]}, Boot(D['meta']['people']))
         if all('unsorted' in D[e] for e in ENC if e in D):
             D['mean']['unsorted'] = unsorted({k: np.mean([x[k] for x in G], 0) for k in G[0]}, Boot(D['meta']['people']))
+        if all('mix' in D[e] for e in ENC if e in D):
+            D['mean']['mix'] = mix({k: np.mean([x[k] for x in G], 0) for k in G[0]}, Boot(D['meta']['people']))
+        if ds != 'gray':                            # learned minus isotropic penalty, with and without centering
+            g = {k: np.mean([x[k] for x in G], 0) for k in G[0]}
+            if len(REP) == len(G):
+                D['mean']['explains'] = explains(REP, g, Boot(D['meta']['people']))
+            i, kept = Boot(D['meta']['people']).i, lambda m, w: 100 * g[f'{m}|separate'][w].mean(-1) / g[f'{m}|same'][w].mean(-1)
+            D['mean']['ours_share_minus_head'] = [float(kept('center_comp', np.arange(i.shape[1])) - kept('head', np.arange(i.shape[1]))),
+                                                  *map(float, np.percentile(kept('center_comp', i) - kept('head', i), [2.5, 97.5]))]
+            D['mean']['penalty_adds'] = {c: {n: Boot(D['meta']['people']).ci(g[f'{a}|{c}'] - g[f'{b}|{c}']) for n, a, b in (('plain', 'comp', 'head'), ('centered', 'center_comp', 'center_head'))} for c in ('same', 'separate')}
+        if SET and len(SET) == len(G):
+            D['mean']['settings'] = settings({k: np.mean([x[k] for x in SET], 0) for k in SET[0]}, np.mean([x['center_comp|separate'] for x in G], 0), Boot(D['meta']['people']))
+        X = parts(ds, {k: np.mean([x[k] for x in G], 0) for k in G[0]}, Boot(D['meta']['people'])) if ds != 'gray' and len(G) == len(ENC) else None
+        if X:
+            D['mean']['parts'] = X
         D['population_range'] = [f(D[e]['population'][0] for e in ENC if e in D) for f in (min, max)]
         OUT[ds] = D
 for ds in [d for d in SETS if d != 'gray']:
@@ -262,10 +358,14 @@ for ds in [d for d in SETS if d != 'gray']:
 R = [OUT[d]['repeat_range'] for d in OUT if 'repeat_range' in OUT[d]]
 if R:
     OUT['repeat'] = dict(mean_carried_min=min(r['mean_carried'][0] for r in R), mean_carried_max=max(r['mean_carried'][1] for r in R))
+R = [OUT[d]['mean']['penalty_adds'] for d in OUT if 'penalty_adds' in OUT[d].get('mean', {})]
+if R:
+    OUT['penalty_adds'] = {c: [f(v[0] for r in R for v in r[c].values()) for f in (min, max)] for c in ('same', 'separate')}
 if not os.environ.get('PARTIAL'):
     for ds, D in [(d, OUT.get(d)) for d in SETS]:
         assert D and D['mean']['encoders'] == len(ENC) and D['meta']['divisions'] == 3, f'{ds}: results are incomplete'
-        want = {'kdef': ('repeat', 'view', 'center_comp', 'lda'), 'cremad': ('repeat', 'split', 'curve', 'sentence', 'unsorted', 'center_comp', 'lda'), 'gray': ('center_comp',)}[ds]
+        assert ds == 'gray' or all(w in D['mean'] for w in ('parts', 'explains') + ('settings',) * (ds == 'kdef')), f'{ds}: results are incomplete'
+        want = {'kdef': ('repeat', 'view', 'center_comp', 'lda'), 'cremad': ('repeat', 'split', 'curve', 'sentence', 'unsorted', 'mix', 'center_comp', 'lda'), 'gray': ('center_comp',)}[ds]
         assert all(w in D[e] for w in want for e in ENC), f'{ds}: results are incomplete'
 json.dump(OUT, open(out, 'w'), indent=1)
 
@@ -299,6 +399,17 @@ for ds, D in [(d, OUT[d]) for d in SETS if d in OUT]:
         print('     labels add to centring:', {m: f"same {f(r['labels_add'][m]['same'])} separate {f(r['labels_add'][m]['separate'])} survives {h(r['labels_add'][m]['share'])}" for m in ('head', 'comp')})
         if 'unsorted' in r:
             print('     centering on unsorted clips', {k: f"{f(v['gain'])} minus fine-tuning {f(v['minus_head'])} minus centering on one of each {f(v['minus_centre'])}" for k, v in r['unsorted'].items()})
+        if 'explains' in r:
+            print('     person by person, loss of a method against what the residual and the mean lose:', {m: {k: '%+.2f [%+.2f, %+.2f]' % tuple(v) for k, v in x.items()} for m, x in r['explains'].items()})
+            print('     retention of ours minus that of fine-tuning', f(r['ours_share_minus_head']))
+        if 'mix' in r:
+            print('     centering, six neutral clips for everybody, or neutral with that probability for the new person', {k: f"{f(v['gain'])} minus fine-tuning {f(v['minus_head'])}" for k, v in r['mix'].items()})
+        if 'settings' in r:
+            print('     other settings of the learned penalty, new take', {k: f"{f(v['gain'])} minus the letter's {f(v['minus_letter'])}" for k, v in r['settings'].items() if k != 'range'})
+        if 'parts' in r:
+            print('     retention by sentence or series', {m: f"{' '.join(f'{x:.0f}' for x in v['by_sentence'])} | over people and sentences {h(v['people_and_sentences'])}" for m, v in r['parts'].items() if m != 'ours_over_centre'},
+                  '| ours minus centering, new take: neutral', f(r['parts']['ours_over_centre']['separate']['neutral']), 'emotions', f(r['parts']['ours_over_centre']['separate']['emotions']),
+                  '| fine-tuning, new take, penalty tuned for the same take', f(r['parts']['head']['tuned_same']['gain']), 'survives', h(r['parts']['head']['tuned_same']['share']))
         if 'budget' in r:
             print('     budget', {k: round(v[0], 1) for k, v in r['budget'].items()})
             print('     takes minus frames', {k: f(v) for k, v in r['takes_minus_frames'].items()}, '| 3 frames minus 1', {k: f(v) for k, v in r['more_frames'].items()}, '| takes minus 1 take', {k: f(v) for k, v in r['more_takes'].items()})

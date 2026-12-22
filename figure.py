@@ -19,7 +19,7 @@ LOOK = {'raw': (GRAY, 'D', 'fusion'), 'head': (ORANGE, '^', 'fine-tuning'), 'cen
 plt.rcParams.update({'font.family': 'serif', 'font.serif': ['Times New Roman', 'STIXGeneral'], 'mathtext.fontset': 'stix',
                      'font.size': 8, 'axes.linewidth': 0.6, 'pdf.fonttype': 42, 'xtick.major.width': 0.6, 'ytick.major.width': 0.6,
                      'text.color': INK, 'axes.labelcolor': INK, 'xtick.color': INK, 'ytick.color': INK, 'axes.edgecolor': SOFT})
-W, H = 7.16, 2.0
+W, H = 7.16, 1.60
 fig = plt.figure(figsize=(W, H))
 title = lambda x, s: fig.text(x / W, 0.985, s, fontsize=8, va='top', ha='left')
 
@@ -48,7 +48,7 @@ def spread(v, least):
 
 # (a) protocol
 title(0.01, '(a) One test photo, two sources of labels')
-ph, gap, y0 = 0.93, 0.19, 0.55                     # inches
+ph, gap, y0 = 0.86, 0.22, 0.45                     # inches
 ids = [('AM28ANS', 'Labeled image,\nsame take'), ('AM28ANHL', 'Test photo'), ('BM28ANS', 'Labeled image,\nnew take')]
 for k, (n, lab) in enumerate(ids):
     im = Image.open(os.path.join(root, n[:4], n + '.JPG')).convert('RGB').crop((0, 130, 562, 692)).resize((420, 420), Image.LANCZOS)
@@ -67,7 +67,7 @@ for a, b, s in ((0, 1, 1), (2, 1, -1)):
 title(3.42, '(b) What a new take costs')
 top = 1.08 * max(J[d]['mean'][m]['same'][0] for d in ('kdef', 'cremad') for m in LOOK)
 for k, (d, name) in enumerate((('kdef', 'KDEF'), ('cremad', 'CREMA-D'))):
-    ax = fig.add_axes([(3.70 + 0.80 * k) / W, 0.42 / H, 0.66 / W, 1.24 / H])
+    ax = fig.add_axes([(3.70 + 0.80 * k) / W, 0.32 / H, 0.66 / W, 1.02 / H])
     end = {}
     for m, (c, mk, lab) in LOOK.items():
         v = [J[d]['mean'][m][x][0] for x in ('same', 'separate')]
@@ -82,12 +82,12 @@ for k, (d, name) in enumerate((('kdef', 'KDEF'), ('cremad', 'CREMA-D'))):
         ax.set_ylabel('Gain (points)', fontsize=7.5, labelpad=2)
     else:
         ax.set_yticklabels([])
-        for (m, (c, _, lab)), y in zip(LOOK.items(), spread(list(end.values()), 0.075 * top)):
+        for (m, (c, _, lab)), y in zip(LOOK.items(), spread(list(end.values()), 0.092 * top)):
             ax.annotate(lab, (1, y), xytext=(6, 0), textcoords='offset points', fontsize=7.2, va='center', annotation_clip=False)
 
 # (c) label budget on video
 title(5.60, '(c) More takes (CREMA-D)')
-ax = fig.add_axes([5.86 / W, 0.42 / H, 1.27 / W, 1.24 / H])
+ax = fig.add_axes([5.86 / W, 0.32 / H, 1.27 / W, 1.02 / H])
 b, ks = J['cremad']['mean']['curve'], (1, 2, 3, 5, 10)
 for m, key in (('head', 'head'), ('centre', 'center'), ('center_comp', 'center_comp')):
     c, mk, lab = LOOK[m]
@@ -98,5 +98,5 @@ ax.set_xticks(ks), ax.set_xlim(0.5, 10.5)
 lo, hi = (f(b[m][str(k)][i] for m in ('head', 'center', 'center_comp') for k in ks) for f, i in ((min, 1), (max, 2)))
 ax.set_ylim(max(0, lo - 1), hi + 0.5), ax.set_yticks([v for v in range(0, 30, 3) if max(0, lo - 1) <= v <= hi + 0.5])
 plain(ax)
-fig.text((5.86 + 0.63) / W, 0.075, 'Takes per expression', fontsize=7.5, ha='center')
+fig.text((5.86 + 0.63) / W, 0.05 / H, 'Takes per expression', fontsize=7.5, ha='center')
 fig.savefig(out, dpi=300)

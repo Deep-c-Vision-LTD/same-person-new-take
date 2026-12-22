@@ -571,3 +571,54 @@ Added on 22 December 2026, 16:30, after the text of the letter was finished:
 15. figure.py was changed at 15:29 for the words of the letter: labels, axis ticks and one comment, no
    number and no plotted value. Its new SHA-256 replaces the one in the list above:
 795a50118c2fbf087ceb05e4e60e0d7e3fc3c7f6b51b7b679a90ab3272563655  figure.py
+
+Added on 22 December 2026, 18:35, after a critical reading of the finished letter:
+
+16. Five added analyses, made after all results had been seen and without predictions. They change no earlier
+   number and no method.
+   a) settings_check.py. The learned penalty has two fixed settings, 30 directions and 10% shrinkage. Both were
+      chosen on KDEF, which is also a test dataset. With 5 to 100 directions and 1 to 60% shrinkage, one changed at a
+      time, our method gains between 4.7 and 5.5 points on KDEF with a new take. With both settings and lam chosen on
+      the training people of every fold it gains 5.4 [4.3, 6.5], against 5.3 [4.1, 6.5] with the settings of the
+      letter. The settings of the letter are kept.
+   b) parts_check.py, by tested sentence and by expression. Fine-tuning keeps 36 to 72% of its gain over the eleven
+      sentences of CREMA-D. When sentences are resampled as well as people, the interval is [46, 59]% instead of
+      [48, 56]%. On video with a new take, our method is ahead of centering on neutral (+5.1 [3.8, 6.4]), sad
+      (+4.2 [2.8, 5.6]) and fearful images (+1.2 [0.1, 2.3]) and behind on angry (-4.4 [-5.3, -3.5]) and disgusted
+      ones (-1.4 [-2.1, -0.7]); happy images are level (-0.4 [-0.8, 0.1]). On KDEF it is ahead by 0.4 to 2.3 points
+      on every expression, clearly on neutral images only (+2.3 [1.0, 3.8]).
+   c) parts_check.py, penalty tuned for the wrong case. With lam tuned for the same take, fine-tuning with a new take
+      keeps 41% [37, 45] of its gain on CREMA-D and 60% [51, 68] on KDEF, instead of 52% and 65%.
+   d) mix_check.py. The letter had said that centering needs a mix of expressions. This was wrong. Six neutral clips,
+      for the training people and the new actor alike, gain 8.6 [7.8, 9.6] points on CREMA-D, against 7.9 [7.0, 8.8]
+      for six random clips. What centering needs is a similar mix for everybody: if the training people keep balanced
+      clips and 50, 70 or 90% of the new actor's clips are neutral, the gain falls to 6.9, 5.0 and 2.6 points, against 7.1
+      for fine-tuning. In a first run the sets named 50, 70 and 90% held 47, 66 and 87% neutral clips, because clips were
+      drawn without replacement (gains 7.3, 5.6 and 3.0). The draw was corrected and the test run again.
+   e) tables.py, person by person. Partial rank correlations between what a method loses with a new take and what a
+      person's mean and residual lose there (repeat.py). Residual, then mean. KDEF: fine-tuning 0.36 [0.12, 0.56]
+      and 0.08 [-0.16, 0.33], centering 0.24 [-0.02, 0.47] and 0.15 [-0.10, 0.38]. CREMA-D: fine-tuning 0.07 [-0.12, 0.27]
+      and 0.33 [0.12, 0.51], centering -0.29 [-0.47, -0.08] and 0.40 [0.18, 0.57].
+   tables.py reads these results. It also computes what the learned penalty adds to the isotropic one: 1.4 to 2.8
+   points with the same take and 0.1 to 0.8 with a new one (two datasets, with and without centering), and the share of
+   the gain that fine-tuning keeps in sentence_check.py when the labels come from other sentences: 25% [17, 32].
+
+SHA-256:
+ea3064cc05f5033b19053654d1aa684d3ffc4fc3c046364e60a55f32db1f1084  tables.py
+bb84e2800c483a48b26dc4806848d23ab9ce460692d1d68f974863e07f4d6639  settings_check.py
+2edafb24e94e5114df32dcec617743b47ff31c3c1fe487e8ab4e7b059e6cdd0e  parts_check.py
+a128eccda9d51f66dcd2c01e49636f3829e0157d074fd3fb37fb6cadd9cdb0b4  mix_check.py
+
+Added on 22 December 2026, 19:46, after a second critical reading of the letter:
+
+17. Two scripts were changed. No earlier number changed.
+   a) figure.py draws the figure at a smaller height (1.60 instead of 2.00 inches) to save space in the letter. No
+      plotted value changed.
+   b) tables.py repeats the test of note 16 e with another measure, the share of covariance that every person loses,
+      instead of the amount. Residual, then mean. KDEF: fine-tuning 0.23 [-0.04, 0.48] and 0.06 [-0.20, 0.33],
+      centering 0.23 [-0.04, 0.47] and 0.06 [-0.22, 0.34]. CREMA-D: fine-tuning 0.17 [-0.05, 0.36] and
+      0.14 [-0.05, 0.33], centering -0.05 [-0.27, 0.16] and 0.21 [-0.00, 0.41]. With this measure no relation is clear;
+      the letter calls the evidence per person mixed. The description of one argument of settings() was corrected.
+   Their new SHA-256 replace the ones in the notes 15 and 16:
+   59f345f4e831fdcf561a618bdb55eca1649a862f5409a8e6a25c89a427d3f684  figure.py
+   bbc9ae0b10b7641c99f854f7733c2c6b3e49e321241634a3c8874d0fe4f22744  tables.py

@@ -18,7 +18,7 @@ video (9.3 points). Centering first and learning from the labels second, under a
 learned from other people, gains **5.3** and **10.1** points. This is level with fine-tuning on
 photographs and 3.0 points more on video. On photographs the same penalty without centering does slightly
 better (5.8). On video the labels add **6.4** points to centering within a take and
-**0.7** across takes. Every interval is a bootstrap over people.
+**0.7** across takes (gains on neutral and sad images, a loss on angry ones). Every interval is a bootstrap over people.
 
 ## Data
 
@@ -61,11 +61,16 @@ python run.py    cremad features/cremad_ferv.npz results/final/cremad_ferv_s0.js
 python center.py cremad features/cremad_ferv.npz results/final/cremad_ferv_s0.json results/final_center/cremad_ferv_s0.json 0
 python extra.py  cremad features/cremad_ferv.npz results/final_extra/cremad_ferv_s0.json 0
 python repeat.py cremad features/cremad_ferv.npz results/final/cremad_ferv_s0.json results/repeat/cremad_ferv_s0.json 0
+python parts_check.py cremad features/cremad_ferv.npz results/final/cremad_ferv_s0.json results/final_center/cremad_ferv_s0.json results/parts/cremad_ferv_s0.json 0
+
+# KDEF only
+python settings_check.py kdef features/ferv_wide.npz results/final/kdef_ferv_s0.json results/settings/kdef_ferv_s0.json 0
 
 # CREMA-D only
 python budget.py         features/cremad_ferv.npz results/final/cremad_ferv_s0.json results/budget/cremad_ferv_s0.json 0
 python split_check.py    features/cremad_ferv.npz results/final/cremad_ferv_s0.json results/split/cremad_ferv_s0.json 0
 python unsorted.py       features/cremad_ferv.npz results/final/cremad_ferv_s0.json results/unsorted/cremad_ferv_s0.json 0
+python mix_check.py      features/cremad_ferv.npz results/final/cremad_ferv_s0.json results/mix/cremad_ferv_s0.json 0
 python sentence_check.py features/cremad_ferv.npz features/ieo_ferv.npz results/final/cremad_ferv_s0.json results/final_center/cremad_ferv_s0.json results/sentence/cremad_ferv_s0.json 0
 ```
 
@@ -99,13 +104,16 @@ sentencepiece 0.2.2, protobuf 6.33.0.
 | `split_check.py` | about 50 labels per actor: random frames, held-out clips, held-out sentences |
 | `sentence_check.py` | a new take with the same sentence, at low and high intensity |
 | `unsorted.py` | centering on clips drawn at random, whatever they show |
+| `mix_check.py` | centering on six neutral clips for everybody, and on clips of a new actor that are mostly neutral |
+| `settings_check.py` | our method with other numbers of directions and other shrinkage, and with both chosen on training people |
+| `parts_check.py` | the main result by tested sentence and by expression, and fine-tuning with a new take when its penalty was tuned for the same take |
 | `join.py`, `joined.py` | a stronger person-independent classifier: the features of the four backbones side by side |
 | `finetune.py` | fine-tuning of the whole network for every person, instead of the classifier only |
 | `common.py`, `adapt.py` | shared pieces |
 | `02_kdef.py`, `12_centred.py` | first analyses, run on KDEF before any CREMA-D result was opened; the settings were fixed there. Replaced by `run.py` and `center.py` |
 | `05_cremad.py`, `08_adapt.py`, `11_split.py` | the registered scripts, replaced by `run.py` before their output was opened; `registered.py` judges their predictions. Run once on each version of the data, for DINOv2 twice on the first one, because its features had been computed in half precision. The files in `results/registered_sealed` are from the corrected data |
 | `tables.py`, `figure.py` | numbers and figure of the letter |
-| `results/` | accuracy of every person in percent, in the order of the sorted person codes (KDEF F01 to M35, CREMA-D 1001 to 1091; `results/sentence`: the 84 actors with every clip of sentence IEO). `results/repeat` holds sums for correlations instead. `results/finetune` (two backbones) and `results/registered_sealed`: first split only |
+| `results/` | accuracy of every person in percent, in the order of the sorted person codes (KDEF F01 to M35, CREMA-D 1001 to 1091; `results/sentence`: the 84 actors with every clip of sentence IEO). `results/repeat` holds sums for correlations instead. `results/parts` also holds tables by expression and by tested sentence (columns DFA, IOM, ITH, ITS, IWL, IWW, MTI, TAI, TIE, TSI, WSI; KDEF: series A, B; `null`: incomplete series). `results/finetune` (two backbones) and `results/registered_sealed`: first split only |
 | `FEATURES.sha256` | checksums of the feature files behind the results (equal only on the same hardware and library versions; `all_wide` and `cremad_all`: `join.py` with ferv, dino, clip, siglip in this order) |
 
 ## Things to know
@@ -120,18 +128,37 @@ sentencepiece 0.2.2, protobuf 6.33.0.
   that moment were wrong; with the right ones the planned penalty fails as well. The comparison of the same
   and a new take was planned.
 * **We cannot show that the learned penalty removes take effects.** Without centering, the same penalty
-  with S_w estimated inside single takes only (`comp_within`) does as well with a new take: the difference is +0.2 [-0.1, 0.4] points on photographs
-  and -0.2 [-0.3, -0.1] on video.
-* **Centering needs neither labels nor sorted images, but it needs a mix of expressions.** One image of every expression
-  is a set that somebody had to pick. On CREMA-D the mean of six clips drawn at random from the actor's other
-  sentences gains 7.9 points [7.0, 8.8], more than fine-tuning with one label per expression (7.1), and sixteen
-  clips gain 10.6 [9.7, 11.6]. Six clips that all show one expression gain only 1.9, and a single clip costs accuracy
-  (-2.1). All expressions are equally frequent in CREMA-D, which everyday video would not offer. This
-  test (`unsorted.py`) was added after all results had been seen.
-* **The additive model may explain the order of the losses, not their size.** Person by person it fits only in part: on
-  video, people whose average returns less lose more with centering, but the loss of fine-tuning does not
-  follow how much of a person's own way of an expression returns; on photographs it is the other way round
-  (partial rank correlations, an exploratory check whose script is not part of this release).
+  with S_w estimated inside single takes only (`comp_within`) does as well with a new take (full minus this: +0.2 [-0.1, 0.4] points on photographs,
+  -0.2 [-0.3, -0.1] on video).
+* **On video, our method beats centering on some expressions only.** With a new take it is ahead on neutral
+  (+5.1 [3.8, 6.4]), sad (+4.2 [2.8, 5.6]) and fearful images (+1.2 [0.1, 2.3]), and behind on angry (-4.4 [-5.3, -3.5]) and
+  disgusted ones (-1.4 [-2.1, -0.7]). Over the five emotions this averages -0.2 [-0.5, 0.2]. On photographs it is ahead on every expression, but clearly only on neutral.
+  `parts_check.py` was added after all results had been seen.
+* **How much fine-tuning keeps differs between sentences**: 36 to 72% over the eleven tested ones. When sentences
+  are resampled as well as people, the interval is [46, 59]% instead of [48, 56]%. When its penalty is
+  tuned for the same take but used with a new one, it keeps only 41% on video and 60% on photographs.
+* **The two fixed settings of the learned penalty were chosen on KDEF**, which is also a test dataset (30 directions,
+  10% shrinkage). Chosen on training people instead, they give 5.4 [4.3, 6.5] points there with a new take, against 5.3. Over all
+  settings tried, the gain lies between 4.7 and 5.5 (`settings_check.py`, also added after all results had been seen).
+* **Centering needs no labels, but a similar mix of expressions for every person.** One image of every expression
+  is a set that somebody had to pick. On CREMA-D, where all expressions are equally frequent in the clips used here, the mean of six clips drawn at
+  random from the actor's other sentences gains 7.9 points [7.0, 8.8], more than fine-tuning with one label per
+  expression (7.1), and sixteen clips gain 10.6 [9.7, 11.6]. The clips need not show several expressions: six neutral
+  clips, for the training people and the new actor alike, gain 8.6 [7.8, 9.6]. What hurts is a difference between people.
+  If the training people keep their balanced clips and 50, 70 or 90% of the new actor's clips are neutral, the gain falls
+  to 6.9, 5.0 and 2.6, the first level with fine-tuning, the others below. Six clips that all show one expression, drawn anew for every set,
+  gain only 1.9, and a single clip costs accuracy (-2.1). These tests (`unsorted.py`, `mix_check.py`) were added
+  after all results had been seen.
+* **The additive model (equation (1) of the letter) may explain why centering keeps more, not how much each method loses.** Person by person it
+  fits only in part. On photographs, people whose own way of an expression (the residual in the letter) loses more covariance from one take to
+  another lose more with fine-tuning (partial rank correlation 0.36 [0.12, 0.56], given what their mean loses), but
+  the loss of centering does not clearly follow what the mean loses (0.15 [-0.10, 0.38]). On video both losses follow
+  that of the mean (centering 0.40 [0.18, 0.57], fine-tuning 0.33 [0.12, 0.51]). There, what the own way
+  of an expression loses does not explain the loss of fine-tuning (0.07 [-0.12, 0.27]), and people whose own way
+  loses more even lose less with centering (-0.29 [-0.47, -0.08]). If the share that every person loses is taken
+  instead of the amount, no relation is clear (fine-tuning: 0.23 [-0.04, 0.48] with the own way on photographs,
+  0.14 [-0.05, 0.33] with the mean on video). The mean returns more partly because it averages over the takes of
+  all expressions. `tables.py` computes these numbers; the test was added after all results had been seen.
 * **Every video frame is cropped on its own.** The first version of this study cut the three frames
   of a clip with one box. The labeled image from the tested clip then had the framing of the test image,
   and no other labeled image had it. With that version, fine-tuning gained 16.3 points
